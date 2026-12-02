@@ -186,7 +186,7 @@ def test_every_listed_tool_has_a_handler_and_a_closed_schema():
 
 def test_destructive_tools_are_annotated_as_such():
     destructive = {t["name"] for t in mcp.TOOLS if t["annotations"]["destructiveHint"]}
-    assert destructive == {"delete_doll", "delete_brand", "delete_photo"}
+    assert destructive == {"delete_doll", "delete_brand", "delete_photo", "delete_doll_stage"}
 
 
 def test_api_key_management_is_not_exposed():
@@ -206,6 +206,18 @@ def test_the_doll_schema_matches_the_backend_nullable_columns():
     update = next(t for t in mcp.TOOLS if t["name"] == "update_doll")["inputSchema"]
     assert update["properties"]["year"]["type"] == ["integer", "null"]
     assert update["properties"]["name"]["type"] == "string"
+
+
+def test_stages_replace_the_retired_shipping_fields():
+    schemas = json.dumps([t["inputSchema"] for t in mcp.TOOLS])
+    assert "expected_ship" not in schemas
+    update = next(t for t in mcp.TOOLS if t["name"] == "update_doll")["inputSchema"]
+    stages = update["properties"]["stages"]
+    # The backend answers 422 to a null list: [] is how stages are cleared.
+    assert stages["type"] == "array"
+    assert stages["maxItems"] == 20
+    assert stages["items"]["additionalProperties"] is False
+    assert stages["items"]["required"] == ["type", "precision"]
 
 
 # --- Tool mapping ------------------------------------------------------------
@@ -244,6 +256,140 @@ def test_create_doll_posts_only_known_fields(api):
     api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9, "name": "Luna"})
     call("create_doll", {"brand": "mizi", "name": "Luna", "year": 2026})
     assert api.calls[0]["json"] == {"brand": "mizi", "name": "Luna", "year": 2026}
+
+
+def test_stages_are_forwarded_as_given(api):
+    stages = [
+        {"type": "preorder", "precision": "window", "start_date": "2027-01-10",
+         "end_date": "2027-01-20"},
+        {"type": "release", "precision": "approx", "brand_text": "Spring 2027"},
+    ]
+    call("create_doll", {"brand": "mizi", "name": "Luna", "stages": stages})
+    call("update_doll", {"doll_id": 9, "stages": []})
+    assert api.calls[0]["json"]["stages"] == stages
+    assert api.calls[1]["json"] == {"stages": []}
+
+
+def test_the_summary_carries_stages_only_when_there_are_some(api):
+    stage = {"type": "buy", "precision": "day", "start_date": "2027-02-01", "position": 0}
+    dolls = [{"id": 1, "stages": [stage]}, {"id": 2, "stages": []}]
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": dolls, "total": 2})
+    _, text = call("search_dolls", {})
+    items = json.loads(text)["items"]
+    assert items[0]["stages"] == [stage]
+    assert "stages" not in items[1]
+
+
+BUY = {
+    "type": "buy",
+    "precision": "window",
+    "start_date": "2027-01-10",
+    "end_date": "2027-01-20",
+    "brand_text": "",
+    "previous_start_date": None,
+    "previous_end_date": None,
+    "rescheduled_at": None,
+}
+RELEASE = {**BUY, "type": "release", "precision": "approx", "start_date": None,
+           "end_date": None, "brand_text": "Spring 2027"}
+
+
+@pytest.fixture
+def staged(api):
+    """A doll with two stages, read back the way DollStageRead serialises them."""
+    stages = [{**BUY, "position": 0}, {**RELEASE, "position": 1}]
+    api.routes[("GET", "/dolls/9")] = FakeResponse(200, {"id": 9, "stages": stages})
+    api.routes[("PATCH", "/dolls/9")] = lambda kw: FakeResponse(
+        200, {"id": 9, "name": "Luna", "description": "x", "stages": kw["json"]["stages"]}
+    )
+    return api
+
+
+def sent_stages(api):
+    patch = next(c for c in api.calls if c["method"] == "PATCH")
+    assert patch["path"] == "/dolls/9" and set(patch["json"]) == {"stages"}
+    return patch["json"]["stages"]
+
+
+def test_add_stage_appends_and_keeps_the_others_without_position(staged):
+    result, text = call("add_doll_stage", {"doll_id": 9, "type": "deposit", "precision": "day",
+                                           "start_date": "2027-02-01"})
+    assert not result["isError"]
+    stages = sent_stages(staged)
+    # DollStageWrite forbids unknown keys, so the read-only position must not go back.
+    assert stages[:2] == [BUY, RELEASE]
+    assert stages[2] == {"type": "deposit", "precision": "day", "start_date": "2027-02-01"}
+    assert json.loads(text) == {"id": 9, "name": "Luna", "stages": stages}
+
+
+def test_add_stage_inserts_at_a_position(staged):
+    call("add_doll_stage", {"doll_id": 9, "type": "lottery", "precision": "by",
+                            "end_date": "2027-01-05", "position": 0})
+    assert [s["type"] for s in sent_stages(staged)] == ["lottery", "buy", "release"]
+
+
+def test_update_stage_changes_only_the_fields_given(staged):
+    call("update_doll_stage", {"doll_id": 9, "position": 1, "brand_text": "May 2027"})
+    assert sent_stages(staged) == [BUY, {**RELEASE, "brand_text": "May 2027"}]
+
+
+def test_reschedule_keeps_the_old_dates_and_stamps_today(staged, monkeypatch):
+    class Clock(mcp.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return mcp.datetime(2027, 1, 3, 12, tzinfo=tz)
+
+    monkeypatch.setattr(mcp, "datetime", Clock)
+    call("update_doll_stage", {"doll_id": 9, "position": 0, "reschedule": True,
+                               "start_date": "2027-02-10", "end_date": "2027-02-20"})
+    assert sent_stages(staged)[0] == {
+        **BUY,
+        "start_date": "2027-02-10",
+        "end_date": "2027-02-20",
+        "previous_start_date": "2027-01-10",
+        "previous_end_date": "2027-01-20",
+        "rescheduled_at": "2027-01-03",
+    }
+
+
+def test_delete_stage_drops_one_and_keeps_the_rest(staged):
+    call("delete_doll_stage", {"doll_id": 9, "position": 0})
+    assert sent_stages(staged) == [RELEASE]
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "message"),
+    [
+        ("update_doll_stage", {"position": 2, "brand_text": "x"}, "between 0 and 1"),
+        ("delete_doll_stage", {"position": -1}, "non-negative"),
+        ("add_doll_stage", {"type": "buy", "precision": "day", "position": 3}, "between 0 and 2"),
+        ("update_doll_stage", {"position": 0}, "at least one field"),
+    ],
+)
+def test_bad_stage_positions_are_refused_before_any_write(staged, tool, args, message):
+    result, text = call(tool, {"doll_id": 9, **args})
+    assert result["isError"] and message in text
+    assert not any(c["method"] == "PATCH" for c in staged.calls)
+
+
+def test_get_calendar_reads_the_public_calendar(api):
+    doll = {
+        "id": 3,
+        "brand": "mizi",
+        "name": "Luna",
+        "stages": [],
+        "thumbnail_url": "https://media/t.webp",
+        "thumbnail_url_avif": "https://media/t.avif",
+    }
+    brands = [{"slug": "mizi", "name": "Mizi", "count": 1}]
+    api.routes[("GET", "/calendar")] = FakeResponse(200, {"brands": brands, "dolls": [doll]})
+    result, text = call("get_calendar", {})
+    assert not result["isError"]
+    assert api.calls[0]["method"] == "GET" and api.calls[0]["path"] == "/calendar"
+    body = json.loads(text)
+    assert body["brands"] == brands
+    assert "thumbnail_url_avif" not in body["dolls"][0]
+    assert body["dolls"][0]["thumbnail_url"] == "https://media/t.webp"
 
 
 def test_update_doll_sends_a_partial_patch_with_nulls(api):

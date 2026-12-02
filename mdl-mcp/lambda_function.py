@@ -13,13 +13,14 @@ import os
 import re
 import socket
 import time
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
 SERVER_NAME = "mdl-mcp"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 SERVER_INFO = {"name": SERVER_NAME, "version": SERVER_VERSION}
 SERVER_INSTRUCTIONS = (
     "Tools for the MDL doll catalogue admin. Find dolls with search_dolls before creating one, "
@@ -29,6 +30,9 @@ SERVER_INSTRUCTIONS = (
     "glossary match values exactly. Photos are attached with upload_doll_photo from a public "
     "image URL; position 0 is the cover. Russian translations are produced automatically after "
     "a doll write; review them with get_doll_translation and update_doll_translation. "
+    "Buy and release dates are a doll's stages: change them one at a time with add_doll_stage, "
+    "update_doll_stage and delete_doll_stage. The stages field of create_doll and update_doll "
+    "replaces the whole list. get_calendar lists every doll with dated stages. "
     "Write tools need the matching scope on the API key; a 403 names the missing one."
 )
 
@@ -95,6 +99,52 @@ def _str_list(description: str) -> dict[str, Any]:
     return {"type": "array", "items": {"type": "string"}, "description": description}
 
 
+# DollStageWrite in backend/src/schemas/stage.py. The cross-field rules are enforced by
+# the backend (422 at stages.<i>.<field>); the description states them for the model.
+MAX_STAGES_PER_DOLL = 20
+STAGE_TYPES = ("buy", "preorder", "registration", "lottery", "deposit", "release")
+STAGE_PRECISIONS = ("day", "window", "by", "month", "approx")
+STAGE_DATE = {"type": ["string", "null"], "format": "date", "description": "YYYY-MM-DD."}
+STAGE = {
+    "type": "object",
+    "description": (
+        "One buy or release stage as the brand announced it. precision decides which dates "
+        "are needed: day = start_date (end_date is dropped); window = start_date..end_date; "
+        "month = the first and last day of the month as start_date and end_date; by = end_date "
+        "is the deadline, start_date optional; approx = an estimate with both dates, or "
+        "neither and the brand's words in brand_text (shown on the doll page, never in the "
+        "calendar). start_date must not be after end_date. When the brand moves a date, put "
+        "the old dates in previous_start_date/previous_end_date and the day it was announced "
+        "in rescheduled_at; those three go together."
+    ),
+    "properties": {
+        "type": {"type": "string", "enum": list(STAGE_TYPES)},
+        "precision": {"type": "string", "enum": list(STAGE_PRECISIONS)},
+        "start_date": STAGE_DATE,
+        "end_date": STAGE_DATE,
+        "brand_text": _str(200, "The stage as the brand worded it, verbatim; not translated."),
+        "previous_start_date": STAGE_DATE,
+        "previous_end_date": STAGE_DATE,
+        "rescheduled_at": STAGE_DATE,
+    },
+    "required": ["type", "precision"],
+    "additionalProperties": False,
+}
+
+STAGE_DATE_FIELDS = (
+    "start_date",
+    "end_date",
+    "previous_start_date",
+    "previous_end_date",
+    "rescheduled_at",
+)
+STAGE_FIELDS = tuple(STAGE["properties"])
+STAGE_POSITION = {
+    "type": "integer",
+    "minimum": 0,
+    "description": "0-based position of the stage in the doll's list, as get_doll shows it.",
+}
+
 # DollCreate in backend/src/schemas/doll.py, with its column limits.
 DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "brand": _str(50, "Brand slug, as returned by list_brands."),
@@ -123,15 +173,18 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "deposit_price": {"type": "number", "minimum": 0, "description": "Deposit amount."},
     "deposit_currency": _str(3, "ISO 4217 currency of deposit_price."),
     "deposit_note": _str(description="Free-text note about the deposit."),
-    "expected_ship_date": {
-        "type": "string",
-        "format": "date",
-        "description": "Expected shipping date, YYYY-MM-DD.",
-    },
-    "expected_ship_season": _str(50, "Expected shipping season."),
-    "expected_ship_raw": _str(200, "The shipping estimate as the source worded it."),
     "description": _str(description="Description, in English."),
     "included_original": _str_list("What comes in the box, one item per entry."),
+    "stages": {
+        "type": "array",
+        "items": STAGE,
+        "maxItems": MAX_STAGES_PER_DOLL,
+        "description": (
+            "Buy and release stages in display order. The list replaces every stage of the "
+            "doll: to change one, read the doll, edit its stages and send them all back. "
+            "[] removes them all."
+        ),
+    },
 }
 
 # The columns that accept NULL; DollUpdate rejects null for every other field.
@@ -143,7 +196,6 @@ NULLABLE_DOLL_FIELDS = frozenset(
         "edition_size",
         "price",
         "deposit_price",
-        "expected_ship_date",
         "included_original",
     }
 )
@@ -164,14 +216,12 @@ LIST_FILTERS = (
     "eyelashes",
     "glance",
     "sale_method",
-    "expected_ship_season",
 )
 
 TRANSLATION_FIELDS: dict[str, dict[str, Any]] = {
     "description": {"type": "string", "minLength": 1, "maxLength": 20000},
     "price_description": {"type": "string", "minLength": 1, "maxLength": 20000},
     "deposit_note": {"type": "string", "minLength": 1, "maxLength": 20000},
-    "expected_ship_raw": {"type": "string", "minLength": 1, "maxLength": 500},
     "included_original": {
         "type": "array",
         "items": {"type": "string", "minLength": 1, "maxLength": 500},
@@ -191,7 +241,6 @@ GLOSSARY_FIELDS = (
     "eyelashes",
     "glance",
     "sale_method",
-    "expected_ship_season",
 )
 
 ID = {"type": "integer", "minimum": 1}
@@ -335,6 +384,48 @@ TOOLS = [
         {"doll_id": ID},
         ("doll_id",),
         idempotent=True,
+    ),
+    _tool(
+        "add_doll_stage",
+        "Add doll stage",
+        "Add one buy or release stage to a doll, keeping its other stages. Without position "
+        "it is appended. " + STAGE["description"] + " Needs scope dolls:write.",
+        {"doll_id": ID, **STAGE["properties"], "position": STAGE_POSITION},
+        ("doll_id", "type", "precision"),
+    ),
+    _tool(
+        "update_doll_stage",
+        "Update doll stage",
+        "Change some fields of one stage of a doll; fields not given stay as they are and "
+        "null clears a date. reschedule: true records that the brand moved the date: the "
+        "stage's current dates become previous_start_date/previous_end_date and "
+        "rescheduled_at becomes today (UTC) unless given; then pass the new start_date/"
+        "end_date. Needs scope dolls:write.",
+        {
+            "doll_id": ID,
+            "position": STAGE_POSITION,
+            **STAGE["properties"],
+            "reschedule": {"type": "boolean", "default": False},
+        },
+        ("doll_id", "position"),
+        idempotent=True,
+    ),
+    _tool(
+        "delete_doll_stage",
+        "Delete doll stage",
+        "Remove one stage of a doll; the stages after it move up one position. "
+        "Needs scope dolls:write.",
+        {"doll_id": ID, "position": STAGE_POSITION},
+        ("doll_id", "position"),
+        destructive=True,
+    ),
+    _tool(
+        "get_calendar",
+        "Get release calendar",
+        "The public release calendar: every doll with at least one dated stage, ordered by its "
+        "earliest stage date, with all its stages, plus the brands that have such dolls and "
+        "their counts. Takes no filters.",
+        read_only=True,
     ),
     _tool(
         "list_brands",
@@ -784,6 +875,9 @@ def doll_summary(doll: Any) -> Any:
             "meilisearch_synced",
         )
     }
+    stages = doll.get("stages")
+    if isinstance(stages, list) and stages:
+        summary["stages"] = stages
     summary["photo_count"] = len(media)
     summary["cover_url"] = cover.get("thumbnail_url") if isinstance(cover, dict) else None
     return summary
@@ -852,6 +946,91 @@ def delete_doll(key: str, arguments: dict[str, Any]) -> Any:
 def sync_doll_search(key: str, arguments: dict[str, Any]) -> Any:
     doll = api_request(key, "POST", f"/dolls/{require_id(arguments, 'doll_id')}/sync")
     return doll_summary(doll)
+
+
+def require_position(arguments: dict[str, Any], count: int, *, append: bool = False) -> int:
+    position = arguments.get("position")
+    upper = count if append else count - 1
+    if isinstance(position, bool) or not isinstance(position, int) or position < 0:
+        raise ToolInputError("position must be a non-negative integer")
+    if position > upper:
+        if count == 0 and not append:
+            raise ToolInputError("the doll has no stages")
+        raise ToolInputError(f"position must be between 0 and {upper}; the doll has {count}")
+    return position
+
+
+def read_stages(key: str, doll_id: int) -> list[dict[str, Any]]:
+    """The doll's stages as DollStageWrite bodies, in order.
+
+    The backend only replaces the whole list, so a single-stage change is a read of the
+    doll followed by a write of every stage. DollStageRead's `position` is dropped:
+    DollStageWrite forbids unknown keys.
+    """
+    doll = api_request(key, "GET", f"/dolls/{doll_id}")
+    stages = doll.get("stages") if isinstance(doll, dict) else None
+    if not isinstance(stages, list) or not all(isinstance(s, dict) for s in stages):
+        raise ApiError(502, "MDL API returned a doll without a stages list")
+    return [{k: s[k] for k in STAGE_FIELDS if k in s} for s in stages]
+
+
+def write_stages(key: str, doll_id: int, stages: list[dict[str, Any]]) -> Any:
+    doll = api_request(key, "PATCH", f"/dolls/{doll_id}", payload={"stages": stages})
+    if not isinstance(doll, dict):
+        return doll
+    return {"id": doll.get("id"), "name": doll.get("name"), "stages": doll.get("stages")}
+
+
+def add_doll_stage(key: str, arguments: dict[str, Any]) -> Any:
+    doll_id = require_id(arguments, "doll_id")
+    args = pick_fields(arguments, {"doll_id", "position", *STAGE_FIELDS})
+    stage = {k: v for k, v in args.items() if k in STAGE_FIELDS}
+    stages = read_stages(key, doll_id)
+    position = len(stages)
+    if args.get("position") is not None:
+        position = require_position(args, len(stages), append=True)
+    stages.insert(position, stage)
+    return write_stages(key, doll_id, stages)
+
+
+def update_doll_stage(key: str, arguments: dict[str, Any]) -> Any:
+    doll_id = require_id(arguments, "doll_id")
+    args = pick_fields(arguments, {"doll_id", "position", "reschedule", *STAGE_FIELDS})
+    changes = {k: v for k, v in args.items() if k in STAGE_FIELDS}
+    reschedule = args.get("reschedule", False)
+    if not isinstance(reschedule, bool):
+        raise ToolInputError("reschedule must be a boolean")
+    if not changes and not reschedule:
+        raise ToolInputError("give at least one field to change")
+    stages = read_stages(key, doll_id)
+    position = require_position(args, len(stages))
+    stage = stages[position]
+    if reschedule:
+        stage["previous_start_date"] = stage.get("start_date")
+        stage["previous_end_date"] = stage.get("end_date")
+        stage["rescheduled_at"] = datetime.now(UTC).date().isoformat()
+    stage.update(changes)
+    return write_stages(key, doll_id, stages)
+
+
+def delete_doll_stage(key: str, arguments: dict[str, Any]) -> Any:
+    doll_id = require_id(arguments, "doll_id")
+    pick_fields(arguments, {"doll_id", "position"})
+    stages = read_stages(key, doll_id)
+    del stages[require_position(arguments, len(stages))]
+    return write_stages(key, doll_id, stages)
+
+
+def get_calendar(key: str, arguments: dict[str, Any]) -> Any:
+    pick_fields(arguments, set())
+    calendar = api_request(key, "GET", "/calendar")
+    if isinstance(calendar, dict) and isinstance(calendar.get("dolls"), list):
+        dolls = [
+            {k: v for k, v in d.items() if k != "thumbnail_url_avif"} if isinstance(d, dict) else d
+            for d in calendar["dolls"]
+        ]
+        calendar = {**calendar, "dolls": dolls}
+    return calendar
 
 
 def list_brands(key: str, arguments: dict[str, Any]) -> Any:
@@ -949,6 +1128,10 @@ HANDLERS = {
     "update_doll": update_doll,
     "delete_doll": delete_doll,
     "sync_doll_search": sync_doll_search,
+    "add_doll_stage": add_doll_stage,
+    "update_doll_stage": update_doll_stage,
+    "delete_doll_stage": delete_doll_stage,
+    "get_calendar": get_calendar,
     "list_brands": list_brands,
     "create_brand": create_brand,
     "rename_brand": rename_brand,
