@@ -208,6 +208,18 @@ def test_the_doll_schema_matches_the_backend_nullable_columns():
     assert update["properties"]["name"]["type"] == "string"
 
 
+def test_stages_replace_the_retired_shipping_fields():
+    schemas = json.dumps([t["inputSchema"] for t in mcp.TOOLS])
+    assert "expected_ship" not in schemas
+    update = next(t for t in mcp.TOOLS if t["name"] == "update_doll")["inputSchema"]
+    stages = update["properties"]["stages"]
+    # The backend answers 422 to a null list: [] is how stages are cleared.
+    assert stages["type"] == "array"
+    assert stages["maxItems"] == 20
+    assert stages["items"]["additionalProperties"] is False
+    assert stages["items"]["required"] == ["type", "precision"]
+
+
 # --- Tool mapping ------------------------------------------------------------
 
 
@@ -244,6 +256,48 @@ def test_create_doll_posts_only_known_fields(api):
     api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9, "name": "Luna"})
     call("create_doll", {"brand": "mizi", "name": "Luna", "year": 2026})
     assert api.calls[0]["json"] == {"brand": "mizi", "name": "Luna", "year": 2026}
+
+
+def test_stages_are_forwarded_as_given(api):
+    stages = [
+        {"type": "preorder", "precision": "window", "start_date": "2027-01-10",
+         "end_date": "2027-01-20"},
+        {"type": "release", "precision": "approx", "brand_text": "Spring 2027"},
+    ]
+    call("create_doll", {"brand": "mizi", "name": "Luna", "stages": stages})
+    call("update_doll", {"doll_id": 9, "stages": []})
+    assert api.calls[0]["json"]["stages"] == stages
+    assert api.calls[1]["json"] == {"stages": []}
+
+
+def test_the_summary_carries_stages_only_when_there_are_some(api):
+    stage = {"type": "buy", "precision": "day", "start_date": "2027-02-01", "position": 0}
+    dolls = [{"id": 1, "stages": [stage]}, {"id": 2, "stages": []}]
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": dolls, "total": 2})
+    _, text = call("search_dolls", {})
+    items = json.loads(text)["items"]
+    assert items[0]["stages"] == [stage]
+    assert "stages" not in items[1]
+
+
+def test_get_calendar_reads_the_public_calendar(api):
+    doll = {
+        "id": 3,
+        "brand": "mizi",
+        "name": "Luna",
+        "stages": [],
+        "thumbnail_url": "https://media/t.webp",
+        "thumbnail_url_avif": "https://media/t.avif",
+    }
+    brands = [{"slug": "mizi", "name": "Mizi", "count": 1}]
+    api.routes[("GET", "/calendar")] = FakeResponse(200, {"brands": brands, "dolls": [doll]})
+    result, text = call("get_calendar", {})
+    assert not result["isError"]
+    assert api.calls[0]["method"] == "GET" and api.calls[0]["path"] == "/calendar"
+    body = json.loads(text)
+    assert body["brands"] == brands
+    assert "thumbnail_url_avif" not in body["dolls"][0]
+    assert body["dolls"][0]["thumbnail_url"] == "https://media/t.webp"
 
 
 def test_update_doll_sends_a_partial_patch_with_nulls(api):
