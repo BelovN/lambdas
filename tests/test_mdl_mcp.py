@@ -258,6 +258,27 @@ def test_create_doll_posts_only_known_fields(api):
     assert api.calls[0]["json"] == {"brand": "mizi", "name": "Luna", "year": 2026}
 
 
+def test_create_doll_forwards_the_character_list(api):
+    api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9})
+    call("create_doll", {"brand": "bratz", "name": "Pack", "character": ["Cloe", "Yasmin"]})
+    call("update_doll", {"doll_id": 9, "character": None})
+    assert api.calls[0]["json"]["character"] == ["Cloe", "Yasmin"]
+    assert api.calls[1]["json"] == {"character": None}
+
+
+def test_search_filters_by_character(api):
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": [], "total": 0})
+    call("search_dolls", {"character": ["Cloe", "Jade"]})
+    call("search_dolls", {"character": "Sasha"})
+    assert api.calls[0]["params"]["character"] == ["Cloe", "Jade"]
+    assert api.calls[1]["params"]["character"] == ["Sasha"]
+
+
+def test_character_is_never_a_glossary_or_translation_field():
+    assert "character" not in mcp.GLOSSARY_FIELDS
+    assert "character" not in mcp.TRANSLATION_FIELDS
+
+
 def test_stages_are_forwarded_as_given(api):
     stages = [
         {"type": "preorder", "precision": "window", "start_date": "2027-01-10",
