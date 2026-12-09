@@ -99,6 +99,19 @@ def _str_list(description: str) -> dict[str, Any]:
     return {"type": "array", "items": {"type": "string"}, "description": description}
 
 
+# DollCreate.character in backend/src/schemas/doll.py: English names, never translated.
+MAX_CHARACTERS_PER_DOLL = 50
+CHARACTER_LIST = {
+    "type": "array",
+    "items": {"type": "string", "minLength": 1, "maxLength": 200},
+    "maxItems": MAX_CHARACTERS_PER_DOLL,
+    "description": (
+        "Characters the doll or set portrays, one English name per entry, e.g. ['Cloe', "
+        "'Yasmin']. Not translated. Reuse the spellings get_field_values returns."
+    ),
+}
+
+
 # DollStageWrite in backend/src/schemas/stage.py. The cross-field rules are enforced by
 # the backend (422 at stages.<i>.<field>); the description states them for the model.
 MAX_STAGES_PER_DOLL = 20
@@ -156,6 +169,7 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "line": _str(200, "Product line."),
     "item_type": _str(200, "Item type, e.g. 'Limited Edition'."),
     "head_sculpt": _str(200, "Head sculpt."),
+    "character": CHARACTER_LIST,
     "body_type": _str(200, "Body type and articulation."),
     "foot_sculpt": _str_list("Foot sculpts the doll comes with."),
     "skin_tone": _str(100, "Skin tone."),
@@ -192,6 +206,7 @@ NULLABLE_DOLL_FIELDS = frozenset(
     {
         "external_id",
         "year",
+        "character",
         "foot_sculpt",
         "edition_size",
         "price",
@@ -216,6 +231,7 @@ LIST_FILTERS = (
     "eyelashes",
     "glance",
     "sale_method",
+    "character",
 )
 
 TRANSLATION_FIELDS: dict[str, dict[str, Any]] = {
