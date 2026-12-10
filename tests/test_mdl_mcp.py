@@ -274,6 +274,43 @@ def test_search_filters_by_character(api):
     assert api.calls[1]["params"]["character"] == ["Sasha"]
 
 
+def test_create_doll_forwards_the_category(api):
+    api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9})
+    call("create_doll", {"brand": "integrity-toys", "name": "Shoe Pack", "category": "Accessories"})
+    call("update_doll", {"doll_id": 9, "category": "Body / Head"})
+    assert api.calls[0]["json"]["category"] == "Accessories"
+    assert api.calls[1]["json"] == {"category": "Body / Head"}
+
+
+def test_category_is_a_closed_non_nullable_enum():
+    create = mcp.DOLL_FIELDS["category"]
+    update = mcp._update_doll_properties()["category"]
+    assert create["enum"] == list(mcp.DOLL_CATEGORIES)
+    assert update["type"] == "string"
+    assert "category" not in mcp.NULLABLE_DOLL_FIELDS
+    assert mcp._search_properties()["category"]["items"]["enum"] == list(mcp.DOLL_CATEGORIES)
+
+
+def test_search_filters_by_category(api):
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": [], "total": 0})
+    call("search_dolls", {"category": ["Fashion Pack", "Body / Head"]})
+    call("search_dolls", {"category": "Playset"})
+    assert api.calls[0]["params"]["category"] == ["Fashion Pack", "Body / Head"]
+    assert api.calls[1]["params"]["category"] == ["Playset"]
+
+
+def test_the_summary_carries_the_category(api):
+    dolls = [{"id": 1, "name": "Pack", "category": "Fashion Pack"}]
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": dolls, "total": 1})
+    _, text = call("search_dolls", {})
+    assert json.loads(text)["items"][0]["category"] == "Fashion Pack"
+
+
+def test_category_is_never_a_glossary_or_translation_field():
+    assert "category" not in mcp.GLOSSARY_FIELDS
+    assert "category" not in mcp.TRANSLATION_FIELDS
+
+
 def test_character_is_never_a_glossary_or_translation_field():
     assert "character" not in mcp.GLOSSARY_FIELDS
     assert "character" not in mcp.TRANSLATION_FIELDS

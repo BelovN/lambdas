@@ -20,7 +20,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 SERVER_NAME = "mdl-mcp"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 SERVER_INFO = {"name": SERVER_NAME, "version": SERVER_VERSION}
 SERVER_INSTRUCTIONS = (
     "Tools for the MDL doll catalogue admin. Find dolls with search_dolls before creating one, "
@@ -33,6 +33,9 @@ SERVER_INSTRUCTIONS = (
     "Buy and release dates are a doll's stages: change them one at a time with add_doll_stage, "
     "update_doll_stage and delete_doll_stage. The stages field of create_doll and update_doll "
     "replaces the whole list. get_calendar lists every doll with dated stages. "
+    "category says what the item is (Doll whenever the box holds at least one doll; Fashion "
+    "Pack, Accessories, Body / Head, Playset or Other otherwise); item_type says how it was "
+    "sold. "
     "Write tools need the matching scope on the API key; a 403 names the missing one."
 )
 
@@ -112,6 +115,20 @@ CHARACTER_LIST = {
 }
 
 
+# DollCategory in backend/src/schemas/doll.py: a closed set, stored in English, never null.
+DOLL_CATEGORIES = ("Doll", "Fashion Pack", "Accessories", "Body / Head", "Playset", "Other")
+CATEGORY = {
+    "type": "string",
+    "enum": list(DOLL_CATEGORIES),
+    "description": (
+        "What the item is: Doll when the box holds at least one doll; Fashion Pack for clothing "
+        "without a doll; Accessories for shoes, bags, jewellery, wigs, furniture; Body / Head "
+        "for bodies, heads and hands; Playset; Other for ornaments, keychains and the rest. "
+        "New dolls default to Doll."
+    ),
+}
+
+
 # DollStageWrite in backend/src/schemas/stage.py. The cross-field rules are enforced by
 # the backend (422 at stages.<i>.<field>); the description states them for the model.
 MAX_STAGES_PER_DOLL = 20
@@ -168,6 +185,7 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "collection": _str(200, "Collection the doll belongs to."),
     "line": _str(200, "Product line."),
     "item_type": _str(200, "Item type, e.g. 'Limited Edition'."),
+    "category": CATEGORY,
     "head_sculpt": _str(200, "Head sculpt."),
     "character": CHARACTER_LIST,
     "body_type": _str(200, "Body type and articulation."),
@@ -232,6 +250,7 @@ LIST_FILTERS = (
     "glance",
     "sale_method",
     "character",
+    "category",
 )
 
 TRANSLATION_FIELDS: dict[str, dict[str, Any]] = {
@@ -284,7 +303,11 @@ def _search_properties() -> dict[str, Any]:
     for name in LIST_FILTERS:
         properties[name] = {
             "type": "array",
-            "items": {"type": "string"},
+            "items": (
+                {"type": "string", "enum": list(DOLL_CATEGORIES)}
+                if name == "category"
+                else {"type": "string"}
+            ),
             "description": "Exact values; any of them matches."
             + (" Brand slugs." if name == "brand" else ""),
         }
@@ -885,6 +908,7 @@ def doll_summary(doll: Any) -> Any:
             "collection",
             "line",
             "item_type",
+            "category",
             "edition_size",
             "price",
             "price_currency",
