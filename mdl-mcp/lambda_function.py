@@ -197,6 +197,7 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "eyebrow_screening": _str(200, "Eyebrow screening."),
     "eyelashes": _str(200, "Eyelashes."),
     "glance": _str(100, "Direction of the glance."),
+    "eye_color": _str(100, "Eye colour, e.g. 'Blue'."),
     "edition_size": {"type": "integer", "minimum": 0, "description": "Edition size."},
     "sale_method": _str(200, "Where and how the doll is sold."),
     "price": {"type": "number", "minimum": 0, "description": "Retail price."},
@@ -248,6 +249,7 @@ LIST_FILTERS = (
     "eyebrow_screening",
     "eyelashes",
     "glance",
+    "eye_color",
     "sale_method",
     "character",
     "category",
@@ -275,6 +277,7 @@ GLOSSARY_FIELDS = (
     "eyebrow_screening",
     "eyelashes",
     "glance",
+    "eye_color",
     "sale_method",
 )
 

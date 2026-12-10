@@ -717,3 +717,25 @@ def test_a_boolean_position_is_refused(api, upload_api):
     encoded = base64.b64encode(PNG).decode()
     result, _ = call("upload_doll_photo", {"doll_id": 4, "image_base64": encoded, "position": True})
     assert result["isError"]
+
+
+def test_doll_writes_forward_the_eye_color(api):
+    api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9})
+    call("create_doll", {"brand": "integrity-toys", "name": "Poppy", "eye_color": "Blue"})
+    call("update_doll", {"doll_id": 9, "eye_color": "Brown"})
+    assert api.calls[0]["json"]["eye_color"] == "Blue"
+    assert api.calls[1]["json"] == {"eye_color": "Brown"}
+
+
+def test_search_filters_by_repeated_eye_color(api):
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": [], "total": 0})
+    call("search_dolls", {"eye_color": ["Blue", "Green"]})
+    call("search_dolls", {"eye_color": "Grey"})
+    assert api.calls[0]["params"]["eye_color"] == ["Blue", "Green"]
+    assert api.calls[1]["params"]["eye_color"] == ["Grey"]
+
+
+def test_eye_color_is_a_glossary_field_and_not_nullable():
+    assert mcp.GLOSSARY_FIELDS.index("eye_color") == mcp.GLOSSARY_FIELDS.index("glance") + 1
+    assert "eye_color" not in mcp.NULLABLE_DOLL_FIELDS
+    assert mcp.DOLL_FIELDS["eye_color"]["maxLength"] == 100
