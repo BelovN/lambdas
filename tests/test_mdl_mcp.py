@@ -506,6 +506,30 @@ def test_translation_tools_use_the_russian_locale(api):
     assert api.calls[1]["json"] == {"include_reviewed": False}
 
 
+def test_create_brand_forwards_the_parent(api):
+    api.routes[("POST", "/brands")] = FakeResponse(201, {"id": 66})
+    call("create_brand", {"slug": "creatable-world", "name": "Creatable World", "parent_id": 17})
+    assert api.calls[0]["json"] == {
+        "slug": "creatable-world",
+        "name": "Creatable World",
+        "parent_id": 17,
+    }
+
+
+def test_update_brand_patches_only_the_given_fields(api):
+    api.routes[("PATCH", "/brands/66")] = FakeResponse(200, {"id": 66})
+    call("update_brand", {"brand_id": 66, "parent_id": 17, "cover_doll_id": None})
+    assert api.calls[0]["path"] == "/brands/66"
+    assert api.calls[0]["json"] == {"parent_id": 17, "cover_doll_id": None}
+
+
+def test_update_brand_without_changes_is_refused_before_any_api_call(api):
+    result, text = call("update_brand", {"brand_id": 66})
+    assert result["isError"]
+    assert "at least one" in text
+    assert api.calls == []
+
+
 def test_glossary_listing_drops_empty_filters(api):
     call("list_glossary_terms", {"field": "skin_tone", "q": ""})
     assert api.calls[0]["params"] == {"field": "skin_tone"}

@@ -279,6 +279,10 @@ GLOSSARY_FIELDS = (
 )
 
 ID = {"type": "integer", "minimum": 1}
+BRAND_PARENT_DESCRIPTION = (
+    "Id of the brand to nest it under, from list_brands. Brands nest at most three levels "
+    "deep and never under themselves or their own sub-brands."
+)
 CROP_VALUE = {"type": ["number", "null"], "minimum": 0, "maximum": 100}
 
 
@@ -469,13 +473,15 @@ TOOLS = [
     _tool(
         "list_brands",
         "List brands",
-        "Every brand in display order, with id, slug, name and doll count.",
+        "Every brand in display order, with id, slug, name, doll count, parent_id (the "
+        "brand it is nested under, null at the top level) and cover_doll_id.",
         read_only=True,
     ),
     _tool(
         "create_brand",
         "Create brand",
-        "Add a brand. The slug is permanent. Needs scope brands:write.",
+        "Add a brand. The slug is permanent. Give parent_id to create it as a sub-brand. "
+        "Needs scope brands:write.",
         {
             "slug": {
                 "type": "string",
@@ -484,6 +490,7 @@ TOOLS = [
                 "description": "Lowercase words joined by hyphens, e.g. 'integrity-toys'.",
             },
             "name": {"type": "string", "minLength": 1, "maxLength": 100},
+            "parent_id": {**ID, "description": BRAND_PARENT_DESCRIPTION},
         },
         ("slug", "name"),
     ),
@@ -493,6 +500,28 @@ TOOLS = [
         "Change a brand's display name; the slug stays. Needs scope brands:write.",
         {"brand_id": ID, "name": {"type": "string", "minLength": 1, "maxLength": 100}},
         ("brand_id", "name"),
+        idempotent=True,
+    ),
+    _tool(
+        "update_brand",
+        "Update brand",
+        "Change a brand's name, parent or cover doll; fields not given stay as they are. "
+        "The slug stays. Needs scope brands:write.",
+        {
+            "brand_id": ID,
+            "name": {"type": "string", "minLength": 1, "maxLength": 100},
+            "parent_id": {
+                **_nullable(ID),
+                "description": BRAND_PARENT_DESCRIPTION + " Null moves it to the top level.",
+            },
+            "cover_doll_id": {
+                **_nullable(ID),
+                "description": "Doll whose first photo becomes the brand's picture; it must "
+                "belong to the brand or one of its sub-brands and have a photo. Null goes back "
+                "to automatic (the newest doll with a photo).",
+            },
+        },
+        ("brand_id",),
         idempotent=True,
     ),
     _tool(
@@ -1079,13 +1108,23 @@ def list_brands(key: str, arguments: dict[str, Any]) -> Any:
 
 
 def create_brand(key: str, arguments: dict[str, Any]) -> Any:
-    return api_request(key, "POST", "/brands", payload=pick_fields(arguments, {"slug", "name"}))
+    payload = pick_fields(arguments, {"slug", "name", "parent_id"})
+    return api_request(key, "POST", "/brands", payload=payload)
 
 
 def rename_brand(key: str, arguments: dict[str, Any]) -> Any:
     brand_id = require_id(arguments, "brand_id")
     pick_fields(arguments, {"brand_id", "name"})
     return api_request(key, "PATCH", f"/brands/{brand_id}", payload={"name": arguments.get("name")})
+
+
+def update_brand(key: str, arguments: dict[str, Any]) -> Any:
+    brand_id = require_id(arguments, "brand_id")
+    payload = pick_fields(arguments, {"brand_id", "name", "parent_id", "cover_doll_id"})
+    del payload["brand_id"]
+    if not payload:
+        raise ToolInputError("give at least one of name, parent_id, cover_doll_id")
+    return api_request(key, "PATCH", f"/brands/{brand_id}", payload=payload)
 
 
 def reorder_brands(key: str, arguments: dict[str, Any]) -> Any:
@@ -1175,6 +1214,7 @@ HANDLERS = {
     "list_brands": list_brands,
     "create_brand": create_brand,
     "rename_brand": rename_brand,
+    "update_brand": update_brand,
     "reorder_brands": reorder_brands,
     "delete_brand": delete_brand,
     "upload_doll_photo": upload_doll_photo,
