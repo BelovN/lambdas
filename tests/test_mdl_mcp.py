@@ -282,6 +282,14 @@ def test_create_doll_forwards_the_designer_list(api):
     assert api.calls[1]["json"] == {"designer": None}
 
 
+def test_doll_writes_forward_and_clear_the_announced_date(api):
+    api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9})
+    call("create_doll", {"brand": "integrity-toys", "name": "D", "announced_date": "2026-12-11"})
+    call("update_doll", {"doll_id": 9, "announced_date": None})
+    assert api.calls[0]["json"]["announced_date"] == "2026-12-11"
+    assert api.calls[1]["json"] == {"announced_date": None}
+
+
 def test_search_filters_by_designer(api):
     api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": [], "total": 0})
     call("search_dolls", {"designer": ["Jason Wu", "David Buttry"]})
