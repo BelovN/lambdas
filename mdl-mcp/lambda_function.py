@@ -1011,14 +1011,33 @@ def get_field_values(key: str, arguments: dict[str, Any]) -> Any:
     return api_request(key, "GET", "/dolls/field-values", params=params)
 
 
+def decode_list_strings(payload: dict[str, Any]) -> dict[str, Any]:
+    # A client holding a stale tools/list schema (claude.ai caches it) sends a
+    # list field it doesn't know yet as a JSON string; decode it back to a list.
+    for name, value in payload.items():
+        schema = DOLL_FIELDS.get(name, {})
+        types = schema.get("type")
+        is_list = types == "array" or (isinstance(types, list) and "array" in types)
+        if is_list and isinstance(value, str) and value.lstrip().startswith("["):
+            try:
+                decoded = json.loads(value)
+            except ValueError:
+                continue
+            if isinstance(decoded, list):
+                payload[name] = decoded
+    return payload
+
+
 def create_doll(key: str, arguments: dict[str, Any]) -> Any:
-    payload = pick_fields(arguments, DOLL_FIELDS)
+    payload = decode_list_strings(pick_fields(arguments, DOLL_FIELDS))
     return full_doll(api_request(key, "POST", "/dolls", payload=payload))
 
 
 def update_doll(key: str, arguments: dict[str, Any]) -> Any:
     doll_id = require_id(arguments, "doll_id")
-    payload = pick_fields({k: v for k, v in arguments.items() if k != "doll_id"}, DOLL_FIELDS)
+    payload = decode_list_strings(
+        pick_fields({k: v for k, v in arguments.items() if k != "doll_id"}, DOLL_FIELDS)
+    )
     if not payload:
         raise ToolInputError("give at least one field to change")
     return full_doll(api_request(key, "PATCH", f"/dolls/{doll_id}", payload=payload))
