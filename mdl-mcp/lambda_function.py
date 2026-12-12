@@ -194,6 +194,11 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "item_id": _str(20, "Manufacturer item number, e.g. '81110'."),
     "external_id": {"type": "integer", "description": "Id of the doll in an external catalogue."},
     "year": {"type": "integer", "minimum": 1000, "maximum": 9999, "description": "Release year."},
+    "announced_date": {
+        "type": "string",
+        "format": "date",
+        "description": "Day the brand first announced the doll, YYYY-MM-DD.",
+    },
     "collection": _str(200, "Collection the doll belongs to."),
     "line": _str(200, "Product line."),
     "item_type": _str(200, "Item type, e.g. 'Limited Edition'."),
@@ -238,6 +243,7 @@ NULLABLE_DOLL_FIELDS = frozenset(
     {
         "external_id",
         "year",
+        "announced_date",
         "character",
         "designer",
         "foot_sculpt",
