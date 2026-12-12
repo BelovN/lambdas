@@ -114,6 +114,18 @@ CHARACTER_LIST = {
     ),
 }
 
+# DollCreate.designer in backend/src/schemas/doll.py: English names, never translated.
+MAX_DESIGNERS_PER_DOLL = 50
+DESIGNER_LIST = {
+    "type": "array",
+    "items": {"type": "string", "minLength": 1, "maxLength": 200},
+    "maxItems": MAX_DESIGNERS_PER_DOLL,
+    "description": (
+        "Designers credited for the doll, one name per entry, e.g. ['David Buttry']. "
+        "Not translated. Reuse the spellings get_field_values returns."
+    ),
+}
+
 
 # DollCategory in backend/src/schemas/doll.py: a closed set, stored in English, never null.
 DOLL_CATEGORIES = ("Doll", "Fashion Pack", "Accessories", "Body / Head", "Playset", "Other")
@@ -188,6 +200,7 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "category": CATEGORY,
     "head_sculpt": _str(200, "Head sculpt."),
     "character": CHARACTER_LIST,
+    "designer": DESIGNER_LIST,
     "body_type": _str(200, "Body type and articulation."),
     "foot_sculpt": _str_list("Foot sculpts the doll comes with."),
     "skin_tone": _str(100, "Skin tone."),
@@ -226,6 +239,7 @@ NULLABLE_DOLL_FIELDS = frozenset(
         "external_id",
         "year",
         "character",
+        "designer",
         "foot_sculpt",
         "edition_size",
         "price",
@@ -252,6 +266,7 @@ LIST_FILTERS = (
     "eye_color",
     "sale_method",
     "character",
+    "designer",
     "category",
 )
 

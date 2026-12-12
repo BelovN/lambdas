@@ -274,6 +274,20 @@ def test_search_filters_by_character(api):
     assert api.calls[1]["params"]["character"] == ["Sasha"]
 
 
+def test_create_doll_forwards_the_designer_list(api):
+    api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9})
+    call("create_doll", {"brand": "integrity-toys", "name": "D", "designer": ["David Buttry"]})
+    call("update_doll", {"doll_id": 9, "designer": None})
+    assert api.calls[0]["json"]["designer"] == ["David Buttry"]
+    assert api.calls[1]["json"] == {"designer": None}
+
+
+def test_search_filters_by_designer(api):
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": [], "total": 0})
+    call("search_dolls", {"designer": ["Jason Wu", "David Buttry"]})
+    assert api.calls[0]["params"]["designer"] == ["Jason Wu", "David Buttry"]
+
+
 def test_create_doll_forwards_the_category(api):
     api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9})
     call("create_doll", {"brand": "integrity-toys", "name": "Shoe Pack", "category": "Accessories"})
