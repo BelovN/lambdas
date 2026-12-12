@@ -753,3 +753,10 @@ def test_eye_color_is_a_glossary_field_and_not_nullable():
     assert mcp.GLOSSARY_FIELDS.index("eye_color") == mcp.GLOSSARY_FIELDS.index("glance") + 1
     assert "eye_color" not in mcp.NULLABLE_DOLL_FIELDS
     assert mcp.DOLL_FIELDS["eye_color"]["maxLength"] == 100
+
+
+def test_update_doll_decodes_a_list_sent_as_a_json_string(api):
+    call("update_doll", {"doll_id": 9, "designer": '["Jason Wu", "Momolita"]'})
+    call("update_doll", {"doll_id": 9, "name": "[not a list"})
+    assert api.calls[0]["json"] == {"designer": ["Jason Wu", "Momolita"]}
+    assert api.calls[1]["json"] == {"name": "[not a list"}
