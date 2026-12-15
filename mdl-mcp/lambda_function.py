@@ -127,6 +127,20 @@ DESIGNER_LIST = {
 }
 
 
+# DollCreate.skin_tone / body_type in backend/src/schemas/doll.py: one entry per option,
+# so a set sold in several tones is found under each of them.
+MAX_ATTRIBUTE_VALUES_PER_DOLL = 50
+
+
+def _attribute_list(max_length: int, description: str) -> dict[str, Any]:
+    return {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1, "maxLength": max_length},
+        "maxItems": MAX_ATTRIBUTE_VALUES_PER_DOLL,
+        "description": description,
+    }
+
+
 # DollCategory in backend/src/schemas/doll.py: a closed set, stored in English, never null.
 DOLL_CATEGORIES = ("Doll", "Fashion Pack", "Accessories", "Body / Head", "Playset", "Other")
 CATEGORY = {
@@ -206,9 +220,17 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "head_sculpt": _str(200, "Head sculpt."),
     "character": CHARACTER_LIST,
     "designer": DESIGNER_LIST,
-    "body_type": _str(200, "Body type and articulation."),
+    "body_type": _attribute_list(
+        200,
+        "Body types the doll comes on, one per entry, e.g. ['AGC 1.0', 'AGC 1.25']. "
+        "Never join several into one string. Reuse the spellings get_field_values returns.",
+    ),
     "foot_sculpt": _str_list("Foot sculpts the doll comes with."),
-    "skin_tone": _str(100, "Skin tone."),
+    "skin_tone": _attribute_list(
+        100,
+        "Skin tones the doll or set is offered in, one per entry, e.g. ['Shell', 'Almond']. "
+        "Never join several into one string. Reuse the spellings get_field_values returns.",
+    ),
     "hair_color": _str(100, "Hair colour."),
     "sculpt": _str(200, "Sculpt."),
     "eye_screening": _str(200, "Eye screening."),
@@ -246,7 +268,9 @@ NULLABLE_DOLL_FIELDS = frozenset(
         "announced_date",
         "character",
         "designer",
+        "body_type",
         "foot_sculpt",
+        "skin_tone",
         "edition_size",
         "price",
         "deposit_price",
