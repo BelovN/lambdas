@@ -127,8 +127,8 @@ DESIGNER_LIST = {
 }
 
 
-# DollCreate.skin_tone / body_type in backend/src/schemas/doll.py: one entry per option,
-# so a set sold in several tones is found under each of them.
+# DollCreate.skin_tone / body_type / head_sculpt / sculpt in backend/src/schemas/doll.py:
+# one entry per option, so a set is found under each tone and each mold.
 MAX_ATTRIBUTE_VALUES_PER_DOLL = 50
 
 
@@ -217,7 +217,12 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "line": _str(200, "Product line."),
     "item_type": _str(200, "Item type, e.g. 'Limited Edition'."),
     "category": CATEGORY,
-    "head_sculpt": _str(200, "Head sculpt."),
+    "head_sculpt": _attribute_list(
+        200,
+        "Head sculpts (molds), one per doll or head of a set, e.g. ['Veronique', 'Vanessa']. "
+        "Keep one mold's alternative names in one entry as the catalogue spells it "
+        "(e.g. 'Monroe Jillian / Pizzazz'). Reuse the spellings get_field_values returns.",
+    ),
     "character": CHARACTER_LIST,
     "designer": DESIGNER_LIST,
     "body_type": _attribute_list(
@@ -232,7 +237,11 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
         "Never join several into one string. Reuse the spellings get_field_values returns.",
     ),
     "hair_color": _str(100, "Hair colour."),
-    "sculpt": _str(200, "Sculpt."),
+    "sculpt": _attribute_list(
+        200,
+        "Sculpts, one per doll or head of a set, e.g. ['Veronique 2.0', 'Vanessa 1.0']. "
+        "Reuse the spellings get_field_values returns.",
+    ),
     "eye_screening": _str(200, "Eye screening."),
     "eyebrow_screening": _str(200, "Eyebrow screening."),
     "eyelashes": _str(200, "Eyelashes."),
@@ -270,6 +279,8 @@ NULLABLE_DOLL_FIELDS = frozenset(
         "designer",
         "body_type",
         "foot_sculpt",
+        "head_sculpt",
+        "sculpt",
         "skin_tone",
         "edition_size",
         "price",

@@ -796,3 +796,13 @@ def test_create_doll_forwards_skin_tone_and_body_type_lists(api):
     assert api.calls[0]["json"]["skin_tone"] == ["Shell", "Almond"]
     assert api.calls[0]["json"]["body_type"] == ["AGC 1.0"]
     assert api.calls[1]["json"] == {"skin_tone": None, "body_type": []}
+
+
+def test_molds_are_nullable_string_lists(api):
+    tools = {tool["name"]: tool for tool in mcp.TOOLS}
+    update = tools["update_doll"]["inputSchema"]["properties"]
+    for field in ("head_sculpt", "sculpt"):
+        assert update[field]["type"] == ["array", "null"]
+        assert update[field]["items"]["maxLength"] == 200
+    call("update_doll", {"doll_id": 9, "head_sculpt": ["Veronique", "Vanessa"], "sculpt": None})
+    assert api.calls[0]["json"] == {"head_sculpt": ["Veronique", "Vanessa"], "sculpt": None}
