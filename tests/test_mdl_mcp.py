@@ -266,6 +266,26 @@ def test_create_doll_forwards_the_character_list(api):
     assert api.calls[1]["json"] == {"character": None}
 
 
+@pytest.mark.parametrize("field", ["skin_tone", "body_type", "head_sculpt", "sculpt"])
+def test_set_attributes_are_nullable_lists(field):
+    assert mcp.DOLL_FIELDS[field]["type"] == "array"
+    assert field in mcp.NULLABLE_DOLL_FIELDS
+
+
+def test_create_doll_forwards_one_skin_tone_and_mold_per_item(api):
+    call(
+        "create_doll",
+        {
+            "brand": "integrity-toys",
+            "name": "Set",
+            "skin_tone": ["Cream", "Japan"],
+            "head_sculpt": ["Veronique", "Vanessa"],
+        },
+    )
+    assert api.calls[0]["json"]["skin_tone"] == ["Cream", "Japan"]
+    assert api.calls[0]["json"]["head_sculpt"] == ["Veronique", "Vanessa"]
+
+
 def test_search_filters_by_character(api):
     api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": [], "total": 0})
     call("search_dolls", {"character": ["Cloe", "Jade"]})
@@ -473,10 +493,10 @@ def test_get_calendar_reads_the_public_calendar(api):
 
 
 def test_update_doll_sends_a_partial_patch_with_nulls(api):
-    call("update_doll", {"doll_id": 9, "price": None, "skin_tone": "Fair"})
+    call("update_doll", {"doll_id": 9, "price": None, "skin_tone": ["Fair"]})
     assert api.calls[0]["method"] == "PATCH"
     assert api.calls[0]["path"] == "/dolls/9"
-    assert api.calls[0]["json"] == {"price": None, "skin_tone": "Fair"}
+    assert api.calls[0]["json"] == {"price": None, "skin_tone": ["Fair"]}
 
 
 def test_update_doll_without_fields_is_refused_locally(api):
