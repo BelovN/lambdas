@@ -127,6 +127,23 @@ DESIGNER_LIST = {
 }
 
 
+# DollCreate.skin_tone / body_type / head_sculpt / sculpt in backend/src/schemas/doll.py:
+# a multi-doll set or blind box lists one value per item and is found by each of them.
+MAX_ATTRIBUTE_VALUES_PER_DOLL = 50
+
+
+def _attr_list(max_length: int, description: str) -> dict[str, Any]:
+    return {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1, "maxLength": max_length},
+        "maxItems": MAX_ATTRIBUTE_VALUES_PER_DOLL,
+        "description": (
+            f"{description} One value per entry; a set lists each of its items separately, "
+            "never one combined string. Reuse the spellings get_field_values returns."
+        ),
+    }
+
+
 # DollCategory in backend/src/schemas/doll.py: a closed set, stored in English, never null.
 DOLL_CATEGORIES = ("Doll", "Fashion Pack", "Accessories", "Body / Head", "Playset", "Other")
 CATEGORY = {
@@ -203,14 +220,14 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "line": _str(200, "Product line."),
     "item_type": _str(200, "Item type, e.g. 'Limited Edition'."),
     "category": CATEGORY,
-    "head_sculpt": _str(200, "Head sculpt."),
+    "head_sculpt": _attr_list(200, "Head sculpts (molds), e.g. ['Veronique', 'Vanessa']."),
     "character": CHARACTER_LIST,
     "designer": DESIGNER_LIST,
-    "body_type": _str(200, "Body type and articulation."),
+    "body_type": _attr_list(200, "Body types and articulation."),
     "foot_sculpt": _str_list("Foot sculpts the doll comes with."),
-    "skin_tone": _str(100, "Skin tone."),
+    "skin_tone": _attr_list(100, "Skin tones, e.g. ['Cream', 'Japan']."),
     "hair_color": _str(100, "Hair colour."),
-    "sculpt": _str(200, "Sculpt."),
+    "sculpt": _attr_list(200, "Sculpts."),
     "eye_screening": _str(200, "Eye screening."),
     "eyebrow_screening": _str(200, "Eyebrow screening."),
     "eyelashes": _str(200, "Eyelashes."),
@@ -244,6 +261,10 @@ NULLABLE_DOLL_FIELDS = frozenset(
         "external_id",
         "year",
         "announced_date",
+        "head_sculpt",
+        "body_type",
+        "skin_tone",
+        "sculpt",
         "character",
         "designer",
         "foot_sculpt",
