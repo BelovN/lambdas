@@ -33,6 +33,9 @@ SERVER_INSTRUCTIONS = (
     "Buy and release dates are a doll's stages: change them one at a time with add_doll_stage, "
     "update_doll_stage and delete_doll_stage. The stages field of create_doll and update_doll "
     "replaces the whole list. get_calendar lists every doll with dated stages. "
+    "Painted eyelash counts go to eyelashes_upper and eyelashes_lower as numbers, never as "
+    "'3 bottom' text in eyelashes, which is only for a type such as 'Rooted'; "
+    "backfill_eyelash_counts moves old 'N top' / 'N bottom' texts into the counts. "
     "category says what the item is (Doll whenever the box holds at least one doll; Fashion "
     "Pack, Accessories, Body / Head, Playset or Other otherwise); item_type says how it was "
     "sold. "
@@ -213,7 +216,25 @@ DOLL_FIELDS: dict[str, dict[str, Any]] = {
     "sculpt": _str(200, "Sculpt."),
     "eye_screening": _str(200, "Eye screening."),
     "eyebrow_screening": _str(200, "Eyebrow screening."),
-    "eyelashes": _str(200, "Eyelashes."),
+    "eyelashes": _str(
+        200,
+        "Eyelash type, e.g. 'Rooted'. Painted counts go to eyelashes_upper and "
+        "eyelashes_lower, not here.",
+    ),
+    "eyelashes_upper": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 20,
+        "description": "Painted eyelashes on the upper lid; a number. Use eyelashes only for "
+        "a type such as 'Rooted'.",
+    },
+    "eyelashes_lower": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 20,
+        "description": "Painted eyelashes on the lower lid; a number. Use eyelashes only for "
+        "a type such as 'Rooted'.",
+    },
     "glance": _str(100, "Direction of the glance."),
     "eye_color": _str(100, "Eye colour, e.g. 'Blue'."),
     "edition_size": {"type": "integer", "minimum": 0, "description": "Edition size."},
@@ -247,6 +268,8 @@ NULLABLE_DOLL_FIELDS = frozenset(
         "character",
         "designer",
         "foot_sculpt",
+        "eyelashes_upper",
+        "eyelashes_lower",
         "edition_size",
         "price",
         "deposit_price",
@@ -275,6 +298,10 @@ LIST_FILTERS = (
     "designer",
     "category",
 )
+
+# Integer filters of GET /dolls, repeated like LIST_FILTERS.
+INT_LIST_FILTERS = ("eyelashes_upper", "eyelashes_lower")
+EYELASH_COUNT = {"type": "integer", "minimum": 0, "maximum": 20}
 
 TRANSLATION_FIELDS: dict[str, dict[str, Any]] = {
     "description": {"type": "string", "minLength": 1, "maxLength": 20000},
@@ -338,6 +365,12 @@ def _search_properties() -> dict[str, Any]:
             ),
             "description": "Exact values; any of them matches."
             + (" Brand slugs." if name == "brand" else ""),
+        }
+    for name in INT_LIST_FILTERS:
+        properties[name] = {
+            "type": "array",
+            "items": EYELASH_COUNT,
+            "description": "Eyelash counts; any of them matches.",
         }
     properties.update(
         {
@@ -450,6 +483,23 @@ TOOLS = [
         "false after an index outage. Needs scope dolls:write.",
         {"doll_id": ID},
         ("doll_id",),
+        idempotent=True,
+    ),
+    _tool(
+        "backfill_eyelash_counts",
+        "Backfill eyelash counts",
+        "Move old eyelash texts ('3 bottom', '7 top', '7 top / 3 bottom') into eyelashes_upper "
+        "and eyelashes_lower and clear the text. A doll whose existing count differs is left "
+        "as is and listed under conflicts; other texts mentioning top or bottom are listed "
+        "under unparsed. Dry run by default: pass dry_run false to write. Safe to run again. "
+        "Needs scope dolls:write.",
+        {
+            "dry_run": {
+                "type": "boolean",
+                "default": True,
+                "description": "true: report what would change and write nothing.",
+            }
+        },
         idempotent=True,
     ),
     _tool(
@@ -962,6 +1012,8 @@ def doll_summary(doll: Any) -> Any:
             "line",
             "item_type",
             "category",
+            "eyelashes_upper",
+            "eyelashes_lower",
             "edition_size",
             "price",
             "price_currency",
@@ -998,6 +1050,12 @@ def search_dolls(key: str, arguments: dict[str, Any]) -> Any:
             value = [value] if isinstance(value, str) else value
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise ToolInputError(f"{name} must be a list of strings")
+        if name in INT_LIST_FILTERS:
+            value = [value] if isinstance(value, int) else value
+            if not isinstance(value, list) or not all(
+                isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 20 for v in value
+            ):
+                raise ToolInputError(f"{name} must be a list of integers from 0 to 20")
         params[name] = query_value(value)
 
     page = api_request(key, "GET", "/dolls", params=params)
@@ -1058,6 +1116,16 @@ def delete_doll(key: str, arguments: dict[str, Any]) -> Any:
 def sync_doll_search(key: str, arguments: dict[str, Any]) -> Any:
     doll = api_request(key, "POST", f"/dolls/{require_id(arguments, 'doll_id')}/sync")
     return doll_summary(doll)
+
+
+def backfill_eyelash_counts(key: str, arguments: dict[str, Any]) -> Any:
+    args = pick_fields(arguments, {"dry_run"})
+    dry_run = args.get("dry_run", True)
+    if not isinstance(dry_run, bool):
+        raise ToolInputError("dry_run must be true or false")
+    return api_request(
+        key, "POST", "/dolls/backfill-eyelashes", payload={"dry_run": dry_run}
+    )
 
 
 def require_position(arguments: dict[str, Any], count: int, *, append: bool = False) -> int:
@@ -1250,6 +1318,7 @@ HANDLERS = {
     "update_doll": update_doll,
     "delete_doll": delete_doll,
     "sync_doll_search": sync_doll_search,
+    "backfill_eyelash_counts": backfill_eyelash_counts,
     "add_doll_stage": add_doll_stage,
     "update_doll_stage": update_doll_stage,
     "delete_doll_stage": delete_doll_stage,

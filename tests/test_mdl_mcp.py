@@ -768,3 +768,60 @@ def test_update_doll_decodes_a_list_sent_as_a_json_string(api):
     call("update_doll", {"doll_id": 9, "name": "[not a list"})
     assert api.calls[0]["json"] == {"designer": ["Jason Wu", "Momolita"]}
     assert api.calls[1]["json"] == {"name": "[not a list"}
+
+
+def test_create_and_update_doll_forward_the_eyelash_counts(api):
+    api.routes[("POST", "/dolls")] = FakeResponse(201, {"id": 9})
+    call("create_doll", {"brand": "barbie", "name": "B", "eyelashes_lower": 3})
+    call("update_doll", {"doll_id": 9, "eyelashes_upper": 7, "eyelashes_lower": None})
+    assert api.calls[0]["json"]["eyelashes_lower"] == 3
+    assert api.calls[1]["json"] == {"eyelashes_upper": 7, "eyelashes_lower": None}
+
+
+def test_eyelash_counts_are_bounded_nullable_integers():
+    for name in ("eyelashes_upper", "eyelashes_lower"):
+        assert mcp.DOLL_FIELDS[name]["type"] == "integer"
+        assert (mcp.DOLL_FIELDS[name]["minimum"], mcp.DOLL_FIELDS[name]["maximum"]) == (0, 20)
+        assert name in mcp.NULLABLE_DOLL_FIELDS
+        assert name not in mcp.GLOSSARY_FIELDS
+    update = next(t for t in mcp.TOOLS if t["name"] == "update_doll")["inputSchema"]
+    assert update["properties"]["eyelashes_upper"]["type"] == ["integer", "null"]
+
+
+def test_search_filters_by_repeated_eyelash_counts(api):
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": [], "total": 0})
+    call("search_dolls", {"eyelashes_lower": [3, 5]})
+    call("search_dolls", {"eyelashes_upper": 0})
+    assert api.calls[0]["params"]["eyelashes_lower"] == [3, 5]
+    assert api.calls[1]["params"]["eyelashes_upper"] == [0]
+
+
+@pytest.mark.parametrize("value", [["3"], [21], [True], "3", [2.5]])
+def test_search_rejects_eyelash_counts_that_are_not_integers(api, value):
+    result, text = call("search_dolls", {"eyelashes_lower": value})
+    assert result["isError"] and "eyelashes_lower" in text
+    assert api.calls == []
+
+
+def test_search_summary_carries_the_eyelash_counts(api):
+    doll = {"id": 7, "eyelashes_upper": 0, "eyelashes_lower": 3, "media": []}
+    api.routes[("GET", "/dolls")] = FakeResponse(200, {"items": [doll], "total": 1})
+    _, text = call("search_dolls", {})
+    item = json.loads(text)["items"][0]
+    assert (item["eyelashes_upper"], item["eyelashes_lower"]) == (0, 3)
+
+
+def test_backfill_eyelash_counts_is_a_dry_run_by_default(api):
+    report = {"dry_run": True, "scanned": 1, "updated": 1}
+    api.routes[("POST", "/dolls/backfill-eyelashes")] = FakeResponse(200, report)
+    _, text = call("backfill_eyelash_counts", {})
+    call("backfill_eyelash_counts", {"dry_run": False})
+    assert api.calls[0]["json"] == {"dry_run": True}
+    assert api.calls[1]["json"] == {"dry_run": False}
+    assert json.loads(text) == report
+
+
+def test_backfill_eyelash_counts_rejects_a_non_boolean_dry_run(api):
+    result, text = call("backfill_eyelash_counts", {"dry_run": "no"})
+    assert result["isError"] and "dry_run" in text
+    assert api.calls == []
